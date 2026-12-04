@@ -104,6 +104,26 @@ test("production authentication client security controls", async (t) => {
     assert.equal(calls, 4);
   });
 
+  await t.test("retries a refresh lost to a network error instead of signing out", async () => {
+    let refreshCalls = 0;
+    const events = [];
+    const unsubscribe = authClient.subscribe((event) => events.push(event.type));
+    globalThis.fetch = async (input) => {
+      const url = typeof input === "string" ? input : input.url;
+      if (url.endsWith("/api/auth/me")) return jsonResponse(401, { code: "TOKEN_EXPIRED" });
+      refreshCalls += 1;
+      if (refreshCalls === 1) throw new TypeError("network dropped");
+      return jsonResponse(200, { user: validUser });
+    };
+
+    const user = await authClient.refreshSession();
+    unsubscribe();
+
+    assert.deepEqual(user, validUser);
+    assert.equal(refreshCalls, 2);
+    assert.ok(!events.includes("signed-out"));
+  });
+
   await t.test("preserves network failure as network state", async () => {
     globalThis.fetch = async () => {
       throw new TypeError("offline");

@@ -97,24 +97,51 @@ export function ApplicationProviders({ children }: { children: React.ReactNode }
     }
     document.addEventListener("visibilitychange", verifyVisibleSession);
 
-    const updates = API_URL
-      ? new EventSource(
-          `${API_URL}/api/events?clientId=${encodeURIComponent(LIVE_UPDATE_CLIENT_ID)}`,
-          { withCredentials: true }
-        )
-      : null;
+    let updates: EventSource | null = null;
+    let lastEventId = "";
+    let needsResync = false;
+    let reconnectDelay = 3_000;
+    let reconnectTimer: ReturnType<typeof setTimeout> | undefined;
+    let stopped = false;
 
-    if (updates) {
-      let connected = false;
-      updates.onopen = () => {
-        if (connected) {
-          applicationState.dispatch(
-            serverApi.util.invalidateTags(["Activity", "Organization", "User", "Dashboard"])
-          );
-        }
-        connected = true;
+    const resyncAll = () =>
+      applicationState.dispatch(
+        serverApi.util.invalidateTags(["Activity", "Organization", "User", "Dashboard"])
+      );
+
+    function connectUpdates() {
+      if (!API_URL || stopped) return;
+      const params = new URLSearchParams({ clientId: LIVE_UPDATE_CLIENT_ID });
+      if (lastEventId) params.set("lastEventId", lastEventId);
+      const source = new EventSource(`${API_URL}/api/events?${params}`, { withCredentials: true });
+      updates = source;
+
+      const remember = (message: Event) => {
+        const id = (message as MessageEvent).lastEventId;
+        if (id) lastEventId = id;
       };
-      updates.addEventListener("changed", (message) => {
+
+      source.addEventListener("ready", (message) => {
+        remember(message);
+        reconnectDelay = 3_000;
+        if (needsResync) {
+          needsResync = false;
+          resyncAll();
+        }
+      });
+      source.addEventListener("resync", (message) => {
+        remember(message);
+        resyncAll();
+      });
+      source.onerror = () => {
+        if (source.readyState !== EventSource.CLOSED) return;
+        source.close();
+        if (!lastEventId) needsResync = true;
+        reconnectTimer = setTimeout(connectUpdates, reconnectDelay);
+        reconnectDelay = Math.min(reconnectDelay * 2, 60_000);
+      };
+      source.addEventListener("changed", (message) => {
+        remember(message);
         try {
           const resource = JSON.parse((message as MessageEvent<string>).data).resource;
           if (resource === "activity") {
@@ -132,7 +159,11 @@ export function ApplicationProviders({ children }: { children: React.ReactNode }
       });
     }
 
+    connectUpdates();
+
     return () => {
+      stopped = true;
+      clearTimeout(reconnectTimer);
       stopAuthenticationSync();
       document.removeEventListener("visibilitychange", verifyVisibleSession);
       updates?.close();

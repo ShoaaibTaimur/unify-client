@@ -188,6 +188,25 @@ async function withRefreshLock(refresh: () => Promise<User | null>): Promise<Use
   return withStorageRefreshLease(refresh);
 }
 
+async function requestRefresh(attempt = 0): Promise<Response> {
+  let response: Response;
+  try {
+    response = await fetchWithTimeout(getApiUrl("/api/auth/refresh"), {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+    });
+  } catch (error) {
+    if (attempt > 0 || !(error instanceof AuthClientError) || error.kind !== "network") throw error;
+    await wait(1_500);
+    return requestRefresh(attempt + 1);
+  }
+  if (response.status === 409 && attempt === 0) {
+    await wait(500);
+    return requestRefresh(attempt + 1);
+  }
+  return response;
+}
+
 async function refreshInsideLock(): Promise<User | null> {
   const current = await getCurrentUserResponse();
   if (current.ok) {
@@ -198,10 +217,7 @@ async function refreshInsideLock(): Promise<User | null> {
     throw await readError(current, "Unable to verify session");
   }
 
-  const response = await fetchWithTimeout(getApiUrl("/api/auth/refresh"), {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-  });
+  const response = await requestRefresh();
 
   if (response.ok) {
     const data = await response.json();

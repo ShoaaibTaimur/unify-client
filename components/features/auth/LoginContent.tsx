@@ -13,6 +13,12 @@ import Link from "next/link";
 import { Lock, Mail, ShieldCheck, ArrowLeft } from "lucide-react";
 import { PasswordInput } from "@/components/features/auth/PasswordInput";
 import { getDashboardPath, getSafeRedirectUrl, isRoleAuthorized } from "@/lib/auth-client";
+import dynamic from "next/dynamic";
+
+const DevQuickLogin =
+  process.env.NODE_ENV === "development" && process.env.NEXT_PUBLIC_DEV_QUICK_LOGIN === "true"
+    ? dynamic(() => import("@/components/features/auth/DevQuickLogin").then((m) => m.DevQuickLogin))
+    : null;
 
 const loginSchema = z.object({
   email: z
@@ -132,6 +138,8 @@ export function LoginContent() {
             {isSubmitting ? "Signing in..." : "Sign in to Portal"}
           </Button>
         </form>
+
+        {DevQuickLogin && <DevQuickLogin />}
       </div>
     </div>
   );

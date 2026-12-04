@@ -5,6 +5,7 @@
   "type": "module",
   "scripts": {
     "dev": "next dev --turbopack",
+    "dev:quick": "NEXT_PUBLIC_DEV_QUICK_LOGIN=true next dev --turbopack",
     "build": "next build --turbopack",
     "start": "next start",
     "lint": "eslint app components lib types",

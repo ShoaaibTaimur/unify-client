@@ -4,6 +4,7 @@ import { ACTIVITY_TYPES, type Activity } from "@/types/activity";
 import { formatAppDate, formatAppTime } from "@/lib/date-utils";
 import { MapPin, Clock, Calendar, BookOpen, FileText, Layers, ExternalLink } from "lucide-react";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { Button } from "@/components/ui/button";
 
 interface Props {
   activity: Activity | null;
@@ -80,27 +81,19 @@ export function ActivityDetailsDialog({ activity, open, onOpenChange }: Props) {
           </div>
 
           {isExam && (
-            <a
-              href="https://examsync.kiron.dev/"
-              target="_blank"
-              rel="noopener noreferrer"
-              className="group flex items-center justify-between gap-3 rounded-none border border-primary/40 bg-primary/5 p-3.5 transition-colors hover:bg-primary/10"
+            <Button
+              asChild
+              variant="outline"
+              className="w-full rounded-none border border-border text-foreground hover:bg-primary hover:text-primary-foreground hover:border-primary font-mono text-[11px] uppercase tracking-[0.12em] font-semibold justify-center h-9 px-4 transition-colors"
             >
-              <div className="flex items-center gap-3">
-                <div className="grid h-7 w-7 shrink-0 place-items-center rounded-none bg-primary text-primary-foreground">
-                  <ExternalLink className="h-3.5 w-3.5" />
-                </div>
-                <div>
-                  <div className="font-mono font-bold text-foreground text-xs flex items-center gap-1 uppercase tracking-wider">
-                    Check Seat Plan (ExamSync) <ExternalLink className="h-3 w-3 text-primary opacity-80" />
-                  </div>
-                  <div className="font-mono text-[10px] text-muted-foreground">View room seat allocations</div>
-                </div>
-              </div>
-              <span className="font-mono text-xs font-bold text-primary group-hover:underline">
-                OPEN [↗]
-              </span>
-            </a>
+              <a
+                href="https://examsync.kiron.dev/"
+                target="_blank"
+                rel="noopener noreferrer"
+              >
+                <ExternalLink className="mr-1.5 h-3.5 w-3.5 shrink-0 text-primary" /> Seat Plan ↗
+              </a>
+            </Button>
           )}
 
           <div className="space-y-1.5">
