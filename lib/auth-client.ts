@@ -99,7 +99,7 @@ async function fetchWithTimeout(input: RequestInfo | URL, init?: RequestInit): P
   try {
     return await fetch(input, {
       ...init,
-      credentials: "include",
+      credentials: init?.credentials ?? (input instanceof Request ? input.credentials : "include"),
       signal: controller.signal,
     });
   } catch {
@@ -188,7 +188,14 @@ async function withRefreshLock(refresh: () => Promise<User | null>): Promise<Use
   return withStorageRefreshLease(refresh);
 }
 
+const REFRESH_RETRY_DELAYS_MS = [1_000, 3_000];
+
+function isRetryableRefreshStatus(status: number) {
+  return status === 409 || status >= 500;
+}
+
 async function requestRefresh(attempt = 0): Promise<Response> {
+  const canRetry = attempt < REFRESH_RETRY_DELAYS_MS.length;
   let response: Response;
   try {
     response = await fetchWithTimeout(getApiUrl("/api/auth/refresh"), {
@@ -196,12 +203,12 @@ async function requestRefresh(attempt = 0): Promise<Response> {
       headers: { "Content-Type": "application/json" },
     });
   } catch (error) {
-    if (attempt > 0 || !(error instanceof AuthClientError) || error.kind !== "network") throw error;
-    await wait(1_500);
+    if (!canRetry || !(error instanceof AuthClientError) || error.kind !== "network") throw error;
+    await wait(REFRESH_RETRY_DELAYS_MS[attempt]);
     return requestRefresh(attempt + 1);
   }
-  if (response.status === 409 && attempt === 0) {
-    await wait(500);
+  if (canRetry && isRetryableRefreshStatus(response.status)) {
+    await wait(response.status === 409 ? 500 : REFRESH_RETRY_DELAYS_MS[attempt]);
     return requestRefresh(attempt + 1);
   }
   return response;
@@ -248,7 +255,10 @@ async function authenticatedFetch(
   input: string | URL | Request,
   init?: RequestInit
 ): Promise<Response> {
-  const request = new Request(input, { ...init, credentials: "include" });
+  const request = new Request(input, {
+    ...init,
+    credentials: init?.credentials ?? (input instanceof Request ? input.credentials : "include"),
+  });
   const retryRequest = request.clone();
   const response = await fetchWithTimeout(request, { signal: request.signal });
   const requestUrl = new URL(request.url);

@@ -6,7 +6,22 @@ import { setupListeners } from "@reduxjs/toolkit/query";
 import { Provider, useDispatch, useSelector } from "react-redux";
 import { API_URL, authClient, AuthClientError } from "@/lib/auth-client";
 import type { AuthFailure, AuthState, UseAuthReturn, User } from "@/types/auth";
-import { LIVE_UPDATE_CLIENT_ID, serverApi } from "./api";
+import { serverApi, setPublicDataVersion } from "./api";
+import { ConnectionNotice } from "@/components/layout/ConnectionNotice";
+
+const UPDATE_POLL_INTERVAL_MS = 20_000;
+const INITIAL_STALENESS_WINDOW_MS = 60_000;
+const RESOURCE_TAGS = {
+  activity: ["Activity", "Dashboard"],
+  organization: ["Organization", "Dashboard", "User"],
+  user: ["User", "Dashboard"],
+} as const;
+type TrackedResource = keyof typeof RESOURCE_TAGS;
+type ApiTag = (typeof RESOURCE_TAGS)[TrackedResource][number];
+
+function isTrackedResource(value: string): value is TrackedResource {
+  return Object.hasOwn(RESOURCE_TAGS, value);
+}
 
 const initialAuthState: AuthState = {
   user: null,
@@ -88,89 +103,74 @@ export function ApplicationProviders({ children }: { children: React.ReactNode }
       else void verifySession(applicationState.dispatch);
     });
 
-    function verifyVisibleSession() {
+    let stopped = false;
+    let checking = false;
+    let knownVersions: Partial<Record<TrackedResource, number>> | null = null;
+    const startedAt = Date.now();
+
+    async function checkForUpdates() {
+      if (!API_URL || stopped || checking || document.visibilityState !== "visible") return;
+      checking = true;
+      try {
+        const response = await fetch(`${API_URL}/api/events/version`, { credentials: "omit" });
+        if (!response.ok) return;
+        const body = (await response.json()) as { versions?: Record<string, number> };
+        const versions = body.versions ?? {};
+        const previous = knownVersions;
+        const next: Partial<Record<TrackedResource, number>> = { ...previous };
+        const tags = new Set<ApiTag>();
+        let newest = 0;
+        for (const [resource, version] of Object.entries(versions)) {
+          if (!isTrackedResource(resource) || typeof version !== "number") continue;
+          newest = Math.max(newest, version);
+          const seen = previous ? previous[resource] ?? 0 : startedAt - INITIAL_STALENESS_WINDOW_MS;
+          if (version > seen) RESOURCE_TAGS[resource].forEach((tag) => tags.add(tag));
+          next[resource] = Math.max(version, previous?.[resource] ?? 0);
+        }
+        knownVersions = next;
+        if (newest) setPublicDataVersion(`e${newest}`);
+        if (tags.size && !stopped) {
+          applicationState.dispatch(serverApi.util.invalidateTags([...tags]));
+        }
+      } catch {
+        return;
+      } finally {
+        checking = false;
+      }
+    }
+
+    function onVisibilityChange() {
+      if (document.visibilityState !== "visible") return;
+      void checkForUpdates();
       const verifiedAt = applicationState.getState().authentication.lastVerifiedAt;
-      const expired = !verifiedAt || Date.now() - verifiedAt > 5 * 60_000;
-      if (document.visibilityState === "visible" && expired) {
+      if (!verifiedAt || Date.now() - verifiedAt > 5 * 60_000) {
         void verifySession(applicationState.dispatch);
       }
     }
-    document.addEventListener("visibilitychange", verifyVisibleSession);
-
-    let updates: EventSource | null = null;
-    let lastEventId = "";
-    let needsResync = false;
-    let reconnectDelay = 3_000;
-    let reconnectTimer: ReturnType<typeof setTimeout> | undefined;
-    let stopped = false;
-
-    const resyncAll = () =>
-      applicationState.dispatch(
-        serverApi.util.invalidateTags(["Activity", "Organization", "User", "Dashboard"])
-      );
-
-    function connectUpdates() {
-      if (!API_URL || stopped) return;
-      const params = new URLSearchParams({ clientId: LIVE_UPDATE_CLIENT_ID });
-      if (lastEventId) params.set("lastEventId", lastEventId);
-      const source = new EventSource(`${API_URL}/api/events?${params}`, { withCredentials: true });
-      updates = source;
-
-      const remember = (message: Event) => {
-        const id = (message as MessageEvent).lastEventId;
-        if (id) lastEventId = id;
-      };
-
-      source.addEventListener("ready", (message) => {
-        remember(message);
-        reconnectDelay = 3_000;
-        if (needsResync) {
-          needsResync = false;
-          resyncAll();
-        }
-      });
-      source.addEventListener("resync", (message) => {
-        remember(message);
-        resyncAll();
-      });
-      source.onerror = () => {
-        if (source.readyState !== EventSource.CLOSED) return;
-        source.close();
-        if (!lastEventId) needsResync = true;
-        reconnectTimer = setTimeout(connectUpdates, reconnectDelay);
-        reconnectDelay = Math.min(reconnectDelay * 2, 60_000);
-      };
-      source.addEventListener("changed", (message) => {
-        remember(message);
-        try {
-          const resource = JSON.parse((message as MessageEvent<string>).data).resource;
-          if (resource === "activity") {
-            applicationState.dispatch(serverApi.util.invalidateTags(["Activity", "Dashboard"]));
-          } else if (resource === "organization") {
-            applicationState.dispatch(
-              serverApi.util.invalidateTags(["Organization", "Dashboard", "User"])
-            );
-          } else if (resource === "user") {
-            applicationState.dispatch(serverApi.util.invalidateTags(["User", "Dashboard"]));
-          }
-        } catch {
-          // Ignore malformed server notifications.
-        }
-      });
+    function onOnline() {
+      void checkForUpdates();
     }
 
-    connectUpdates();
+    document.addEventListener("visibilitychange", onVisibilityChange);
+    window.addEventListener("online", onOnline);
+    const pollTimer = setInterval(() => void checkForUpdates(), UPDATE_POLL_INTERVAL_MS);
+    void checkForUpdates();
 
     return () => {
       stopped = true;
-      clearTimeout(reconnectTimer);
+      clearInterval(pollTimer);
       stopAuthenticationSync();
-      document.removeEventListener("visibilitychange", verifyVisibleSession);
-      updates?.close();
+      document.removeEventListener("visibilitychange", onVisibilityChange);
+      window.removeEventListener("online", onOnline);
     };
   }, []);
 
-  return <Provider store={applicationState}>{children}</Provider>;
+  return (
+    <Provider store={applicationState}>
+      {children}
+      <ConnectionNotice />
+    </Provider>
+  );
 }
 
 export function useAuth(): UseAuthReturn {

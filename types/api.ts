@@ -75,6 +75,17 @@ export interface CsvRequest {
   csv: string;
   defaultDepartmentId?: string;
   defaultBatchId?: string;
+  fileName?: string;
+}
+
+export interface CsvImportRecord {
+  id: string;
+  fileName: string;
+  createdBy: string;
+  createdByName: string | null;
+  createdAt: string;
+  count: number;
+  remaining: number;
 }
 
 interface CsvPreviewRow {

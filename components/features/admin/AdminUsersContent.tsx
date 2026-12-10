@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
 import { PasswordInput } from "@/components/features/auth/PasswordInput";
 import {
@@ -23,6 +24,7 @@ import { toast } from "sonner";
 import { Plus, ChevronLeft, ChevronRight, KeyRound, Copy, Check, Pencil } from "lucide-react";
 import { ConfirmDeleteDialog } from "@/components/common/ConfirmDeleteDialog";
 import { Skeleton } from "@/components/ui/skeleton";
+import { cn } from "@/lib/utils";
 import type { Role, User } from "@/types/auth";
 import {
   getServerErrorMessage,
@@ -40,7 +42,7 @@ export function AdminUsersContent() {
   const [pageSize, setPageSize] = useState(10);
   const users = useAdminUsersQuery({ role, page, pageSize });
 
-  if (users.isError) {
+  if (users.isError && !users.data) {
     return (
       <div className="mx-auto max-w-md py-24 text-center">
         <p className="text-sm font-medium text-destructive">Failed to load users.</p>
@@ -113,6 +115,49 @@ export function AdminUsersContent() {
   );
 }
 
+function UserActions({
+  className,
+  buttonClassName,
+  onEdit,
+  onReset,
+  onDelete,
+  deleteDisabled,
+}: {
+  className: string;
+  buttonClassName?: string;
+  onEdit: () => void;
+  onReset: () => void;
+  onDelete: () => void;
+  deleteDisabled: boolean;
+}) {
+  const outline =
+    "h-7 gap-1 rounded-[4px] border border-border text-foreground hover:bg-primary/10 hover:text-primary hover:border-primary/50 font-mono text-[11px] uppercase tracking-wider font-semibold transition-colors";
+  return (
+    <div className={className}>
+      <Button size="sm" variant="outline" className={cn(outline, buttonClassName)} onClick={onEdit}>
+        <Pencil className="h-3 w-3 text-primary" />
+        Edit
+      </Button>
+      <Button size="sm" variant="outline" className={cn(outline, buttonClassName)} onClick={onReset}>
+        <KeyRound className="h-3 w-3 text-primary" />
+        Reset
+      </Button>
+      <Button
+        size="sm"
+        variant="ghost"
+        className={cn(
+          "h-7 rounded-[4px] font-mono text-[11px] uppercase tracking-wider text-destructive hover:bg-destructive/10 transition-colors",
+          buttonClassName
+        )}
+        disabled={deleteDisabled}
+        onClick={onDelete}
+      >
+        Delete
+      </Button>
+    </div>
+  );
+}
+
 function UserTable({ users, role, pagination, onPageChange, onPageSizeChange }: {
   users: User[];
   role: Role;
@@ -153,15 +198,42 @@ function UserTable({ users, role, pagination, onPageChange, onPageSizeChange }: 
             Manage {role} accounts and permissions across academic departments.
           </p>
         </div>
-        <Button className="rounded-[4px] bg-primary text-primary-foreground hover:bg-primary-deep font-mono text-[11px] uppercase tracking-[0.12em] font-bold h-9 px-4 shadow-2xs transition-colors" onClick={() => setCreating(true)}>
+        <Button className="w-full rounded-[4px] bg-primary text-primary-foreground hover:bg-primary-deep font-mono text-[11px] uppercase tracking-[0.12em] font-bold h-10 px-4 shadow-2xs transition-colors sm:w-auto sm:h-9" onClick={() => setCreating(true)}>
           <Plus className="mr-1.5 h-3.5 w-3.5" /> Create{" "}
           {role === "cr" ? "CR" : role}
         </Button>
       </div>
 
       <div className="overflow-hidden rounded-[4px] border border-border bg-card shadow-2xs">
-        <div className="overflow-x-auto">
-          <table className="w-full min-w-[640px] text-sm">
+        <ul className="grid gap-px bg-border/60 sm:grid-cols-2 sm:[&>li:last-child:nth-child(odd)]:col-span-2 lg:hidden">
+          {users.length === 0 && (
+            <li className="col-span-full bg-card px-4 py-10 text-center font-mono text-xs text-muted-foreground">
+              No {role} accounts yet. Tap &quot;+ Create {role === "cr" ? "CR" : role}&quot; to add one.
+            </li>
+          )}
+          {users.map((u) => (
+            <li key={u.id} className="flex flex-col gap-3 bg-card p-4 animate-in fade-in duration-300">
+              <div className="min-w-0 space-y-1">
+                <p className="break-words font-semibold text-foreground">{u.name}</p>
+                <p className="break-all font-mono text-xs text-muted-foreground">{u.email}</p>
+                <p className="font-mono text-[11px] font-semibold text-foreground/80">
+                  {u.organizationLabel || "No class assigned"}
+                </p>
+              </div>
+              <UserActions
+                className="mt-auto grid grid-cols-3 gap-2"
+                buttonClassName="h-9 w-full justify-center border border-border"
+                onEdit={() => setEditingUser(u)}
+                onReset={() => setResettingUser(u)}
+                onDelete={() => setDeletingUser(u)}
+                deleteDisabled={deleteStatus.isLoading}
+              />
+            </li>
+          ))}
+        </ul>
+
+        <div className="hidden overflow-x-auto lg:block">
+          <table className="w-full text-sm">
             <thead className="border-b border-border bg-secondary/40 text-[10px] font-mono font-bold uppercase tracking-[0.14em] text-muted-foreground">
               <tr>
                 <th className="px-4 py-3 text-left">Name</th>
@@ -191,40 +263,18 @@ function UserTable({ users, role, pagination, onPageChange, onPageSizeChange }: 
                     className="border-b border-border/60 last:border-b-0 hover:bg-secondary/20 transition-colors"
                   >
                     <td className="px-4 py-3 font-medium text-foreground">{u.name}</td>
-                    <td className="px-4 py-3 font-mono text-xs text-muted-foreground">{u.email}</td>
+                    <td className="px-4 py-3 font-mono text-xs text-muted-foreground break-all">{u.email}</td>
                     <td className="px-4 py-3 font-mono text-xs font-semibold text-foreground/80">
                       {u.organizationLabel || "—"}
                     </td>
                     <td className="px-4 py-3 text-right">
-                      <div className="flex items-center justify-end gap-1.5">
-                        <Button
-                          size="sm"
-                          variant="outline"
-                          className="h-7 gap-1 rounded-[4px] border border-border text-foreground hover:bg-primary/10 hover:text-primary hover:border-primary/50 font-mono text-[11px] uppercase tracking-wider font-semibold transition-colors"
-                          onClick={() => setEditingUser(u)}
-                        >
-                          <Pencil className="h-3 w-3 text-primary" />
-                          Edit
-                        </Button>
-                        <Button
-                          size="sm"
-                          variant="outline"
-                          className="h-7 gap-1 rounded-[4px] border border-border text-foreground hover:bg-primary/10 hover:text-primary hover:border-primary/50 font-mono text-[11px] uppercase tracking-wider font-semibold transition-colors"
-                          onClick={() => setResettingUser(u)}
-                        >
-                          <KeyRound className="h-3 w-3 text-primary" />
-                          Reset
-                        </Button>
-                        <Button
-                          size="sm"
-                          variant="ghost"
-                          className="h-7 rounded-[4px] font-mono text-[11px] uppercase tracking-wider text-destructive hover:bg-destructive/10 transition-colors"
-                          disabled={deleteStatus.isLoading}
-                          onClick={() => setDeletingUser(u)}
-                        >
-                          Delete
-                        </Button>
-                      </div>
+                      <UserActions
+                        className="flex items-center justify-end gap-1.5"
+                        onEdit={() => setEditingUser(u)}
+                        onReset={() => setResettingUser(u)}
+                        onDelete={() => setDeletingUser(u)}
+                        deleteDisabled={deleteStatus.isLoading}
+                      />
                     </td>
                   </tr>
                 );
@@ -234,23 +284,23 @@ function UserTable({ users, role, pagination, onPageChange, onPageSizeChange }: 
         </div>
 
         {totalItems > 0 && (
-          <div className="flex flex-col sm:flex-row items-center justify-between gap-3 border-t border-border bg-secondary/20 px-4 py-2.5 font-mono text-xs">
+          <div className="flex flex-col gap-3 border-t border-border bg-secondary/20 px-4 py-3 font-mono text-xs sm:flex-row sm:items-center sm:justify-between sm:py-2.5">
             <div className="text-muted-foreground">
               Showing <strong className="text-foreground font-semibold">{startIdx + 1}</strong> to{" "}
               <strong className="text-foreground font-semibold">{Math.min(startIdx + pageSize, totalItems)}</strong> of{" "}
               <strong className="text-foreground font-semibold">{totalItems}</strong> entries
             </div>
 
-            <div className="flex flex-wrap items-center gap-4">
+            <div className="flex items-center justify-between gap-4 sm:justify-end">
               <div className="flex items-center gap-2">
-                <span className="text-muted-foreground">Rows per page:</span>
+                <span className="text-muted-foreground"><span className="sm:hidden">Rows:</span><span className="hidden sm:inline">Rows per page:</span></span>
                 <Select
                   value={String(pageSize)}
                   onValueChange={(val) => {
                     onPageSizeChange(Number(val));
                   }}
                 >
-                  <SelectTrigger className="h-7 w-16 rounded-[4px] border border-border bg-card font-mono text-xs">
+                  <SelectTrigger className="h-9 w-16 rounded-[4px] sm:h-7 border border-border bg-card font-mono text-xs">
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent className="rounded-[4px]">
@@ -270,7 +320,7 @@ function UserTable({ users, role, pagination, onPageChange, onPageSizeChange }: 
                   <Button
                     variant="outline"
                     size="sm"
-                    className="h-7 w-7 p-0 rounded-[4px] border border-border hover:bg-primary/10 hover:text-primary hover:border-primary/50 transition-colors"
+                    className="h-9 w-9 p-0 rounded-[4px] sm:h-7 sm:w-7 border border-border hover:bg-primary/10 hover:text-primary hover:border-primary/50 transition-colors"
                     disabled={currentPage <= 1}
                     onClick={() => onPageChange(Math.max(1, currentPage - 1))}
                   >
@@ -279,7 +329,7 @@ function UserTable({ users, role, pagination, onPageChange, onPageSizeChange }: 
                   <Button
                     variant="outline"
                     size="sm"
-                    className="h-7 w-7 p-0 rounded-[4px] border border-border hover:bg-primary/10 hover:text-primary hover:border-primary/50 transition-colors"
+                    className="h-9 w-9 p-0 rounded-[4px] sm:h-7 sm:w-7 border border-border hover:bg-primary/10 hover:text-primary hover:border-primary/50 transition-colors"
                     disabled={currentPage >= totalPages}
                     onClick={() => onPageChange(Math.min(totalPages, currentPage + 1))}
                   >
@@ -381,7 +431,7 @@ function CreateUserDialog({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="sm:max-w-md">
+      <DialogContent className="max-h-[90dvh] w-[calc(100%-1.5rem)] overflow-y-auto rounded-[4px] p-5 sm:max-w-md sm:p-6">
         <DialogHeader>
           <DialogTitle className="font-display text-2xl">
             Create User Account
@@ -517,7 +567,7 @@ function ResetPasswordDialog({
 
   return (
     <Dialog open={open} onOpenChange={handleClose}>
-      <DialogContent className="sm:max-w-md">
+      <DialogContent className="max-h-[90dvh] w-[calc(100%-1.5rem)] overflow-y-auto rounded-[4px] p-5 sm:max-w-md sm:p-6">
         <DialogHeader>
           <div className="flex items-center gap-3">
             <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-amber-500/10 text-amber-500">
@@ -594,11 +644,9 @@ function ResetPasswordDialog({
 
             <div className="space-y-3">
               <label className="flex items-center gap-2 text-xs font-medium cursor-pointer">
-                <input
-                  type="checkbox"
+                <Checkbox
                   checked={useCustom}
-                  onChange={(e) => setUseCustom(e.target.checked)}
-                  className="rounded border-border accent-primary h-4 w-4"
+                  onCheckedChange={(checked) => setUseCustom(checked === true)}
                 />
                 Specify custom temporary password (otherwise auto-generated)
               </label>
@@ -687,7 +735,7 @@ function EditUserDialog({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="sm:max-w-md">
+      <DialogContent className="max-h-[90dvh] w-[calc(100%-1.5rem)] overflow-y-auto rounded-[4px] p-5 sm:max-w-md sm:p-6">
         <DialogHeader>
           <div className="flex items-center gap-3">
             <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-primary/10 text-primary">
@@ -809,7 +857,7 @@ function OrganizationFields({
       </div>
 
       {role === "cr" && (
-        <div className="grid grid-cols-2 gap-3">
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
           <div className="space-y-1.5">
             <label className="text-xs font-semibold text-foreground">Batch</label>
             <Select

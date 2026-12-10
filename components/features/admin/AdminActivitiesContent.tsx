@@ -111,7 +111,7 @@ export function AdminActivitiesContent() {
         chooseDepartment
       />
 
-      <CsvImportDialog open={csvOpen} onOpenChange={setCsvOpen} />
+      <CsvImportDialog open={csvOpen} onOpenChange={setCsvOpen} showImportOwner />
 
       <ConfirmDeleteDialog
         open={confirmClearAll}

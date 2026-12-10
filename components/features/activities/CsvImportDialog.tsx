@@ -7,6 +7,7 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { Button } from "@/components/ui/button";
 import { AlertCircle, CheckCircle2, Download, FileSpreadsheet, Upload } from "lucide-react";
 import { toast } from "sonner";
+import { CsvImportHistory } from "./CsvImportHistory";
 
 const DEMO_CSV = `department,batch,section,activityType,title,subject,startDate,endDate,time,room,description
 "CSE","17, 18","all","mid-exam","CSE 2101","Algorithms","2026-09-01","2026-09-05","10:00 AM","Room 402","Combined exam"`;
@@ -18,11 +19,12 @@ function downloadDemoCSV() {
   link.click();
 }
 
-export function CsvImportDialog({ open, onOpenChange, defaultDepartmentId, defaultBatchId }: {
+export function CsvImportDialog({ open, onOpenChange, defaultDepartmentId, defaultBatchId, showImportOwner = false }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   defaultDepartmentId?: string;
   defaultBatchId?: string;
+  showImportOwner?: boolean;
 }) {
   const fileInput = useRef<HTMLInputElement>(null);
   const [fileName, setFileName] = useState("");
@@ -32,7 +34,7 @@ export function CsvImportDialog({ open, onOpenChange, defaultDepartmentId, defau
 
   const chooseFile = async (file?: File) => {
     if (!file) return;
-    const payload = { csv: await file.text(), defaultDepartmentId, defaultBatchId };
+    const payload = { csv: await file.text(), defaultDepartmentId, defaultBatchId, fileName: file.name };
     setFileName(file.name);
     setRequest(payload);
     try { await previewCsv(payload).unwrap(); }
@@ -43,7 +45,7 @@ export function CsvImportDialog({ open, onOpenChange, defaultDepartmentId, defau
     if (!request) return;
     try {
       const result = await importCsv(request).unwrap();
-      toast.success(`Imported ${result.count} routines`);
+      toast.success(`Imported ${result.count} routines. Undo anytime from Import history.`);
       onOpenChange(false);
       setRequest(null);
       setFileName("");
@@ -104,6 +106,8 @@ export function CsvImportDialog({ open, onOpenChange, defaultDepartmentId, defau
             </div>
           </div>
         )}
+
+        <CsvImportHistory showOwner={showImportOwner} />
 
         <DialogFooter>
           <Button variant="ghost" onClick={() => onOpenChange(false)}>Cancel</Button>

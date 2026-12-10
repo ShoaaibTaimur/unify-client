@@ -59,7 +59,7 @@ export function ActivitiesContent() {
 
   const activeFilterCount = (type !== "all" ? 1 : 0) + (status !== "all" ? 1 : 0);
 
-  if (activities.isError) {
+  if (activities.isError && !activities.data) {
     return (
       <div className="mx-auto max-w-md py-24 text-center">
         <p className="text-sm font-medium text-destructive">Failed to load activities.</p>

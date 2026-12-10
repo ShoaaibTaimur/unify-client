@@ -78,7 +78,7 @@ export function HomeContent() {
     !loaded ||
     (hasSelectedClass(cls) && dashboard.isLoading && !dashboard.data);
 
-  if (dashboard.isError) {
+  if (dashboard.isError && !dashboard.data) {
     return (
       <div className="mx-auto max-w-md py-24 text-center">
         <p className="text-sm font-medium text-destructive">Failed to load activities.</p>

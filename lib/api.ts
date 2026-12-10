@@ -1,4 +1,11 @@
-import { createApi, fetchBaseQuery } from "@reduxjs/toolkit/query/react";
+import {
+  createApi,
+  fetchBaseQuery,
+  retry,
+  type BaseQueryFn,
+  type FetchArgs,
+  type FetchBaseQueryError,
+} from "@reduxjs/toolkit/query/react";
 import { API_URL, authClient } from "@/lib/auth-client";
 import type {
   Activity,
@@ -23,31 +30,72 @@ import type {
   UserUpdate,
   CsvPreview,
   CsvRequest,
+  CsvImportRecord,
 } from "@/types/api";
 
 export const LIVE_UPDATE_CLIENT_ID =
   globalThis.crypto?.randomUUID?.() ?? Math.random().toString(36).slice(2);
 
-function buildQueryString(values?: object) {
+function buildParams(values?: object) {
   const params = new URLSearchParams();
   for (const [key, value] of Object.entries(values ?? {})) {
     if (value && value !== "all") params.set(key, value);
   }
-  const query = params.toString();
+  return params;
+}
+
+function buildQueryString(values?: object) {
+  const query = buildParams(values).toString();
   return query ? `?${query}` : "";
 }
 
+let publicDataVersion = `b${Math.floor(Date.now() / 15_000)}`;
+
+export function setPublicDataVersion(version: string) {
+  publicDataVersion = version;
+}
+
+function publicQuery(path: string, values?: object): FetchArgs {
+  const params = buildParams(values);
+  params.set("v", publicDataVersion);
+  return { url: `${path}?${params}`, credentials: "omit" };
+}
+
+const rawBaseQuery = fetchBaseQuery({
+  baseUrl: API_URL,
+  credentials: "include",
+  timeout: 12_000,
+  fetchFn: authClient.fetch,
+  prepareHeaders(headers, { type }) {
+    if (type === "mutation") headers.set("X-Unify-Client", LIVE_UPDATE_CLIENT_ID);
+    return headers;
+  },
+});
+
+const MAX_QUERY_RETRIES = 2;
+
+function isTransientError(error: FetchBaseQueryError) {
+  if (error.status === "FETCH_ERROR" || error.status === "TIMEOUT_ERROR") return true;
+  return typeof error.status === "number" && error.status >= 500;
+}
+
+const versionedBaseQuery: BaseQueryFn<string | FetchArgs, unknown, FetchBaseQueryError> = async (
+  args,
+  api,
+  extraOptions
+) => {
+  const result = await rawBaseQuery(args, api, extraOptions);
+  if (api.type === "mutation" && !result.error) setPublicDataVersion(`m${Date.now()}`);
+  return result;
+};
+
 export const serverApi = createApi({
   reducerPath: "serverApi",
-  baseQuery: fetchBaseQuery({
-    baseUrl: API_URL,
-    credentials: "include",
-    timeout: 12_000,
-    fetchFn: authClient.fetch,
-    prepareHeaders(headers, { type }) {
-      if (type === "mutation") headers.set("X-Unify-Client", LIVE_UPDATE_CLIENT_ID);
-      return headers;
-    },
+  baseQuery: retry(versionedBaseQuery, {
+    retryCondition: (error, _args, { attempt, baseQueryApi }) =>
+      attempt <= MAX_QUERY_RETRIES &&
+      baseQueryApi.type === "query" &&
+      isTransientError(error as FetchBaseQueryError),
   }),
   tagTypes: ["Dashboard", "Activity", "Organization", "User"],
   keepUnusedDataFor: 300,
@@ -55,9 +103,7 @@ export const serverApi = createApi({
   refetchOnReconnect: true,
   endpoints: (builder) => ({
     publicDashboard: builder.query<PublicDashboardPayload, ClassSelection | null>({
-      query: (selection) => ({
-        url: `/api/views/public-dashboard${buildQueryString(selection ?? undefined)}`,
-      }),
+      query: (selection) => publicQuery("/api/views/public-dashboard", selection ?? undefined),
       providesTags: ["Dashboard", "Activity", "Organization"],
     }),
     portalDashboard: builder.query<PortalDashboardPayload, void>({
@@ -73,28 +119,22 @@ export const serverApi = createApi({
       providesTags: ["User", "Organization"],
     }),
     organization: builder.query<OrganizationPayload, void>({
-      query: () => ({ url: "/api/views/organization" }),
+      query: () => publicQuery("/api/views/organization"),
       providesTags: ["Organization"],
     }),
     activities: builder.query<Activity[], ActivityFilter | void>({
-      query: (filter) => ({
-        url: `/api/activities${filter ? buildQueryString(filter) : ""}`,
-      }),
+      query: (filter) => publicQuery("/api/activities", filter ?? undefined),
       providesTags: ["Activity"],
     }),
     calendar: builder.query<
       CalendarPayload,
       { selection: ClassSelection; month: string }
     >({
-      query: ({ selection, month }) => ({
-        url: `/api/views/calendar${buildQueryString({ ...selection, month })}`,
-      }),
+      query: ({ selection, month }) => publicQuery("/api/views/calendar", { ...selection, month }),
       providesTags: ["Activity"],
     }),
     navigation: builder.query<{ hasActiveExams: boolean }, ClassSelection>({
-      query: (selection) => ({
-        url: `/api/views/navigation${buildQueryString(selection)}`,
-      }),
+      query: (selection) => publicQuery("/api/views/navigation", selection),
       providesTags: ["Activity"],
     }),
     createActivity: builder.mutation<Activity, ActivityInput>({
@@ -104,8 +144,23 @@ export const serverApi = createApi({
     previewActivitiesCsv: builder.mutation<CsvPreview, CsvRequest>({
       query: (body) => ({ url: "/api/activities/csv/preview", method: "POST", body }),
     }),
-    importActivitiesCsv: builder.mutation<{ count: number }, CsvRequest>({
+    importActivitiesCsv: builder.mutation<{ count: number; importId: string }, CsvRequest>({
       query: (body) => ({ url: "/api/activities/csv/import", method: "POST", body }),
+      invalidatesTags: ["Activity", "Dashboard"],
+    }),
+    csvImports: builder.query<CsvImportRecord[], void>({
+      query: () => ({ url: "/api/imports" }),
+      providesTags: ["Activity"],
+    }),
+    deleteCsvImport: builder.mutation<{ ok: boolean; deletedCount: number; remaining: number }, string>({
+      query: (id) => ({ url: `/api/imports/${id}`, method: "DELETE" }),
+      invalidatesTags: ["Activity", "Dashboard"],
+    }),
+    deleteCsvImports: builder.mutation<
+      { ok: boolean; deletedCount: number; remaining: number; deletedImports: number; skipped: { id: string; status: string }[] },
+      string[]
+    >({
+      query: (ids) => ({ url: "/api/imports/bulk-delete", method: "POST", body: { ids } }),
       invalidatesTags: ["Activity", "Dashboard"],
     }),
     updateActivity: builder.mutation<Activity, { id: string; patch: Partial<Activity> }>({
@@ -114,6 +169,13 @@ export const serverApi = createApi({
     }),
     deleteActivity: builder.mutation<void, string>({
       query: (id) => ({ url: `/api/activities/${id}`, method: "DELETE" }),
+      invalidatesTags: ["Activity", "Dashboard"],
+    }),
+    deleteActivities: builder.mutation<
+      { ok: boolean; deletedCount: number; forbiddenCount: number; notFoundCount: number },
+      string[]
+    >({
+      query: (ids) => ({ url: "/api/activities/bulk-delete", method: "POST", body: { ids } }),
       invalidatesTags: ["Activity", "Dashboard"],
     }),
     clearActivities: builder.mutation<{ ok: boolean; deletedCount: number }, void>({
@@ -194,9 +256,13 @@ export const {
   useCreateActivityMutation,
   usePreviewActivitiesCsvMutation,
   useImportActivitiesCsvMutation,
+  useCsvImportsQuery,
+  useDeleteCsvImportMutation,
+  useDeleteCsvImportsMutation,
   useUpdateActivityMutation,
   useDeleteActivityMutation,
   useClearActivitiesMutation,
+  useDeleteActivitiesMutation,
   useCreateDepartmentMutation,
   useUpdateDepartmentMutation,
   useDeleteDepartmentMutation,
